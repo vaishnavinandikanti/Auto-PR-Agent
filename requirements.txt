@@ -1,0 +1,8 @@
+langgraph>=0.2
+google-genai>=1.0
+groq>=0.11
+chromadb>=0.5
+python-dotenv>=1.0
+PyGithub>=2.0
+pytest>=8.0
+ruff>=0.5

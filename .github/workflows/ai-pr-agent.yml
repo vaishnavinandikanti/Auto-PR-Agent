@@ -1,0 +1,57 @@
+name: AI PR Agent
+
+# Runs AFTER the "CI" workflow finishes. workflow_run always uses the workflow file
+# from the default branch, so a PR cannot rewrite this file to steal secrets.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write        # push the ai-fix/* branch (never main)
+  pull-requests: write   # open the fix PR
+
+concurrency:
+  group: ai-pr-agent-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  fix:
+    # Only failed PR runs, only branches from THIS repo (no forks), never from main,
+    # and never for the agent's own ai-fix/* branches (prevents loops).
+    if: >
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch != github.event.repository.default_branch &&
+      !startsWith(github.event.workflow_run.head_branch, 'ai-fix/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Trusted agent code comes from the default branch, not from the PR.
+      - uses: actions/checkout@v4
+        with:
+          path: trusted
+      # The PR branch we are trying to repair.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          path: target
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install langgraph google-genai groq python-dotenv pytest ruff
+      - name: Run the agent
+        working-directory: trusted
+        env:
+          AGENT_REPO_ROOT: ${{ github.workspace }}/target
+          LLM_PROVIDER: gemini
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RAG_BACKEND: bm25
+          DRY_RUN: "0"
+          APPROVAL_MODE: pr          # the fix PR is the human gate: it must be reviewed
+          PR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -m agent.main
